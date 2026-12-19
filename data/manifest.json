@@ -1,0 +1,46 @@
+{
+  "created_at": "2026-12-19T16:18:16.271698+00:00",
+  "dataset": {
+    "name": "SimpleStories/SimpleStories",
+    "train_split": "train",
+    "val_split": "test",
+    "text_field": "story",
+    "target_train_tokens": 250000000,
+    "requested_train_stories": null,
+    "requested_val_stories": 10000
+  },
+  "tokenizer": {
+    "type": "byte_level_bpe",
+    "path": "tokenizer.json",
+    "sha256": "83c08930d1b6ef2f85e39a0b034256d9d38c13e65d26519748a02cfc4c2ec940",
+    "vocab_size": 8192,
+    "special_token": "<|endoftext|>",
+    "eot_token_id": 0,
+    "trained_on_split": "train",
+    "trained_num_stories": 150000
+  },
+  "shards": {
+    "dtype": "uint16",
+    "train_path": "data/train.bin",
+    "val_path": "data/val.bin",
+    "train_bytes": 499999416,
+    "val_bytes": 5654630,
+    "train_stories": 881580,
+    "val_stories": 10000,
+    "train_tokens": 249999708,
+    "val_tokens": 2827315,
+    "max_token_id": 8191,
+    "train_token_length_stats": {
+      "min": 52,
+      "median": 263.0,
+      "p95": 524.0,
+      "max": 832
+    },
+    "val_token_length_stats": {
+      "min": 67,
+      "median": 263.0,
+      "p95": 523.0,
+      "max": 762
+    }
+  }
+}

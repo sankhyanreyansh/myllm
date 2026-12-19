@@ -1,0 +1,16 @@
+# Virtual environments
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# macOS
+.DS_Store
+
+# Binary dataset shards (too large for GitHub; rebuild with prepare_data.py)
+data/*.bin
+
+# Model checkpoints (keep run configs, metrics, samples, and plots tracked)
+*.pt
+runs/*/checkpoints/
