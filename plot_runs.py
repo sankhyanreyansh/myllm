@@ -22,6 +22,13 @@ def load_metrics(run_dir: Path) -> list[dict]:
     return rows
 
 
+def iter_run_dirs(runs_dir: Path) -> list[Path]:
+    """Return sorted run subdirectories under runs_dir, excluding plots/."""
+    if not runs_dir.is_dir():
+        return []
+    return [p for p in sorted(runs_dir.iterdir()) if p.is_dir() and p.name != "plots"]
+
+
 def load_index(runs_dir: Path) -> list[dict]:
     """Load top-level runs/index.csv leaderboard rows."""
     index_path = runs_dir / "index.csv"
@@ -179,12 +186,10 @@ def plot_comparisons(runs_dir: Path = Path("runs")) -> list[Path]:
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     run_metrics: dict[str, list[dict]] = {}
-    if runs_dir.is_dir():
-        for child in sorted(runs_dir.iterdir()):
-            if child.is_dir() and child.name != "plots":
-                rows = load_metrics(child)
-                if rows:
-                    run_metrics[child.name] = rows
+    for child in iter_run_dirs(runs_dir):
+        rows = load_metrics(child)
+        if rows:
+            run_metrics[child.name] = rows
 
     outputs: list[Path] = []
     for x_key, x_label, title, filename in (
@@ -217,12 +222,10 @@ def main() -> None:
         return
 
     per_run = []
-    if args.runs_dir.is_dir():
-        for child in sorted(args.runs_dir.iterdir()):
-            if child.is_dir() and child.name != "plots":
-                out = plot_run(child)
-                if out is not None:
-                    per_run.append(out)
+    for child in iter_run_dirs(args.runs_dir):
+        out = plot_run(child)
+        if out is not None:
+            per_run.append(out)
     cross_run = plot_comparisons(args.runs_dir)
 
     if not per_run and not cross_run:

@@ -13,7 +13,6 @@ class CausalSelfAttention(nn.Module):
     def __init__(self, cfg: GPTConfig) -> None:
         super().__init__()
         self.n_head = cfg.n_head
-        self.n_embd = cfg.n_embd
         self.head_dim = cfg.n_embd // cfg.n_head
 
         self.q_proj = nn.Linear(cfg.n_embd, cfg.n_embd)
@@ -28,10 +27,6 @@ class CausalSelfAttention(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, T, C = x.shape
-        if T > self.causal_mask.size(-1):
-            raise ValueError(
-                f"Sequence length T={T} exceeds maximum sequence_length={self.causal_mask.size(-1)}"
-            )
 
         q = self.q_proj(x).view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         k = self.k_proj(x).view(B, T, self.n_head, self.head_dim).transpose(1, 2)
@@ -130,17 +125,25 @@ class GPT(nn.Module):
         return logits, loss
 
 
+    def param_counts(self) -> dict[str, int]:
+        """Return tied total, embedding, non-embedding, and untied equivalent parameter counts."""
+        total = sum(p.numel() for p in self.parameters())
+        emb = self.wte.weight.numel() + self.wpe.weight.numel()
+        return {
+            "total": total,
+            "embedding": emb,
+            "non_embedding": total - emb,
+            "untied_equivalent": total + self.cfg.vocab_size * self.cfg.n_embd,
+        }
+
+
 if __name__ == "__main__":
     cfg = GPTConfig()
-    model = GPT(cfg)
-    total_params = sum(p.numel() for p in model.parameters())
-    emb_params = model.wte.weight.numel() + model.wpe.weight.numel()
-    non_emb_params = total_params - emb_params
-    untied_params = total_params + cfg.vocab_size * cfg.n_embd
+    counts = GPT(cfg).param_counts()
     print(
-        f"Total parameters (tied lm_head): {total_params:,}\n"
-        f"  Embeddings (wte + wpe):        {emb_params:,}\n"
-        f"  Non-embedding (blocks + ln_f): {non_emb_params:,}\n"
-        f"  Untied equivalent:             {untied_params:,}"
+        f"Total parameters (tied lm_head): {counts['total']:,}\n"
+        f"  Embeddings (wte + wpe):        {counts['embedding']:,}\n"
+        f"  Non-embedding (blocks + ln_f): {counts['non_embedding']:,}\n"
+        f"  Untied equivalent:             {counts['untied_equivalent']:,}"
     )
 

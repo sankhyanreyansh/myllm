@@ -13,7 +13,7 @@ import torch
 
 from config import GPTConfig, TrainConfig
 from data import DEFAULT_TOKENIZER_PATH, get_batch, load_manifest, load_tokenizer, open_shard
-from generate import generate
+from generate import generate_text
 from model import GPT
 from plot_runs import plot_run
 
@@ -137,17 +137,17 @@ def save_fixed_prompt_samples(
     model.eval()
     chunks = []
     for prompt in train_cfg.fixed_prompts:
-        prompt_ids = tok.encode(prompt) or [tok.eot_token_id]
-        idx = torch.tensor([prompt_ids], dtype=torch.long, device=device)
-        out_ids = generate(
+        text = generate_text(
             model=model,
-            idx=idx,
+            tok=tok,
+            prompt=prompt,
             max_new_tokens=train_cfg.sample_max_new_tokens,
             max_seq_len=model_cfg.sequence_length,
+            device=device,
             temperature=train_cfg.sample_temperature,
-            top_k=train_cfg.sample_top_k if train_cfg.sample_top_k > 0 else None,
+            top_k=train_cfg.sample_top_k,
         )
-        chunks.append(f"=== PROMPT: {prompt!r} ===\n{tok.decode(out_ids)}\n")
+        chunks.append(f"=== PROMPT: {prompt!r} ===\n{text}\n")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(chunks), encoding="utf-8")
 
@@ -189,8 +189,8 @@ def main(
     model.train()
     optimizer = configure_optimizer(model, train_cfg)
 
-    total_params = sum(p.numel() for p in model.parameters())
-    emb_params = model.wte.weight.numel() + model.wpe.weight.numel()
+    counts = model.param_counts()
+    total_params = counts["total"]
 
     run_config = {
         "run_id": run_id,
@@ -199,7 +199,7 @@ def main(
         "model_cfg": asdict(model_cfg),
         "train_cfg": asdict(train_cfg),
         "params_total": total_params,
-        "params_non_embedding": total_params - emb_params,
+        "params_non_embedding": counts["non_embedding"],
         "dataset_manifest": manifest,
         "hardware": collect_hardware_info(model_cfg, train_cfg),
     }

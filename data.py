@@ -159,8 +159,6 @@ def write_shard_stream(
                 stop = True
                 break
 
-        if max_id >= UINT16_MAX:
-            raise ValueError(f"Max token ID ({max_id}) must be < {UINT16_MAX} for uint16 storage.")
         if flat_ids:
             np.asarray(flat_ids, dtype=np.uint16).tofile(fh)
 

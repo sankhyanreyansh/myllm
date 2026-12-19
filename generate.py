@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 
 from config import GPTConfig, TrainConfig
-from data import DEFAULT_TOKENIZER_PATH, load_tokenizer
+from data import DEFAULT_TOKENIZER_PATH, Tokenizer, load_tokenizer
 from model import GPT
 
 
@@ -70,6 +70,30 @@ def generate(
     return idx[0].tolist()
 
 
+def generate_text(
+    model: GPT,
+    tok: Tokenizer,
+    prompt: str,
+    max_new_tokens: int,
+    max_seq_len: int,
+    device: torch.device,
+    temperature: float = 0.8,
+    top_k: int | None = 40,
+) -> str:
+    """Encode a prompt, generate max_new_tokens, and decode back to text."""
+    prompt_ids = tok.encode(prompt) or [tok.eot_token_id]
+    idx = torch.tensor([prompt_ids], dtype=torch.long, device=device)
+    out_ids = generate(
+        model=model,
+        idx=idx,
+        max_new_tokens=max_new_tokens,
+        max_seq_len=max_seq_len,
+        temperature=temperature,
+        top_k=top_k if top_k and top_k > 0 else None,
+    )
+    return tok.decode(out_ids)
+
+
 def main(
     prompt: str = "Once upon a time",
     max_new_tokens: int = 150,
@@ -81,19 +105,18 @@ def main(
     resolved_ckpt = ckpt_path or latest_checkpoint()
     model, cfg, device = load_model(resolved_ckpt)
     tok = load_tokenizer(tokenizer_path)
-
-    prompt_ids = tok.encode(prompt) or [tok.eot_token_id]
-    idx = torch.tensor([prompt_ids], dtype=torch.long, device=device)
-
-    out_ids = generate(
-        model=model,
-        idx=idx,
-        max_new_tokens=max_new_tokens,
-        max_seq_len=cfg.sequence_length,
-        temperature=temperature,
-        top_k=top_k if top_k and top_k > 0 else None,
+    print(
+        generate_text(
+            model=model,
+            tok=tok,
+            prompt=prompt,
+            max_new_tokens=max_new_tokens,
+            max_seq_len=cfg.sequence_length,
+            device=device,
+            temperature=temperature,
+            top_k=top_k,
+        )
     )
-    print(tok.decode(out_ids))
 
 
 if __name__ == "__main__":
