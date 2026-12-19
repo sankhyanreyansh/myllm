@@ -167,7 +167,7 @@ def main(
     if manifest_vocab_size != model_cfg.vocab_size:
         raise ValueError(
             f"Model vocab_size ({model_cfg.vocab_size}) != dataset manifest vocab_size "
-            f"({manifest_vocab_size}). Re-run prepare_data.py --vocab-size {model_cfg.vocab_size}."
+            f"({manifest_vocab_size}). Re-run `python data.py --vocab-size {model_cfg.vocab_size}`."
         )
 
     runs_dir = Path(train_cfg.runs_dir)

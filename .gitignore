@@ -8,7 +8,7 @@ __pycache__/
 # macOS
 .DS_Store
 
-# Binary dataset shards (too large for GitHub; rebuild with prepare_data.py)
+# Binary dataset shards (too large for GitHub; rebuild with `python data.py`)
 data/*.bin
 
 # Model checkpoints (keep run configs, metrics, samples, and plots tracked)
