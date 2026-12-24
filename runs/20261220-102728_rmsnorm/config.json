@@ -1,0 +1,102 @@
+{
+  "run_id": "20261220-102728_rmsnorm",
+  "variant": "rmsnorm",
+  "created_at": "2026-12-20T10:27:29.128726+00:00",
+  "model_cfg": {
+    "n_embd": 320,
+    "n_head": 5,
+    "n_layer": 6,
+    "sequence_length": 512,
+    "dropout": 0.1,
+    "vocab_size": 8192,
+    "norm_type": "rmsnorm",
+    "norm_eps": 1e-05,
+    "device": "mps"
+  },
+  "train_cfg": {
+    "variant": "rmsnorm",
+    "run_id": null,
+    "runs_dir": "runs",
+    "data_dir": "data",
+    "precision": "float32",
+    "seed": 42,
+    "batch_size": 16,
+    "max_steps": 4000,
+    "warmup_steps": 150,
+    "learning_rate": 0.0006,
+    "min_lr": 6e-05,
+    "decay_lr": true,
+    "weight_decay": 0.1,
+    "grad_clip": 1.0,
+    "eval_interval": 250,
+    "eval_iters": 20,
+    "log_interval": 50,
+    "fixed_prompts": [
+      "Once upon a time",
+      "One sunny morning",
+      "In a small village"
+    ],
+    "sample_max_new_tokens": 120,
+    "sample_temperature": 0.8,
+    "sample_top_k": 40
+  },
+  "params_total": 10179520,
+  "params_non_embedding": 7394240,
+  "dataset_manifest": {
+    "created_at": "2026-12-19T16:18:16.271698+00:00",
+    "dataset": {
+      "name": "SimpleStories/SimpleStories",
+      "train_split": "train",
+      "val_split": "test",
+      "text_field": "story",
+      "target_train_tokens": 250000000,
+      "requested_train_stories": null,
+      "requested_val_stories": 10000
+    },
+    "tokenizer": {
+      "type": "byte_level_bpe",
+      "path": "tokenizer.json",
+      "sha256": "83c08930d1b6ef2f85e39a0b034256d9d38c13e65d26519748a02cfc4c2ec940",
+      "vocab_size": 8192,
+      "special_token": "<|endoftext|>",
+      "eot_token_id": 0,
+      "trained_on_split": "train",
+      "trained_num_stories": 150000
+    },
+    "shards": {
+      "dtype": "uint16",
+      "train_path": "data/train.bin",
+      "val_path": "data/val.bin",
+      "train_bytes": 499999416,
+      "val_bytes": 5654630,
+      "train_stories": 881580,
+      "val_stories": 10000,
+      "train_tokens": 249999708,
+      "val_tokens": 2827315,
+      "max_token_id": 8191,
+      "train_token_length_stats": {
+        "min": 52,
+        "median": 263.0,
+        "p95": 524.0,
+        "max": 832
+      },
+      "val_token_length_stats": {
+        "min": 67,
+        "median": 263.0,
+        "p95": 523.0,
+        "max": 762
+      }
+    }
+  },
+  "hardware": {
+    "device": "mps",
+    "precision": "float32",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "processor": "arm",
+    "cpu_count": 10,
+    "python_version": "3.13.14",
+    "torch_version": "2.16.0",
+    "mps_available": true
+  }
+}

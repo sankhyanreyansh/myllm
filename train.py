@@ -60,14 +60,37 @@ def append_jsonl(path: Path, record: dict[str, object]) -> None:
         f.write(json.dumps(record) + "\n")
 
 
-def append_index_row(index_path: Path, row: dict[str, object]) -> None:
+def save_checkpoint_atomic(payload: dict[str, object], path: Path) -> None:
+    """Write checkpoint to a sibling temp file and atomically replace path."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    torch.save(payload, tmp_path)
+    os.replace(tmp_path, path)
+
+
+def upsert_index_row(index_path: Path, row: dict[str, object]) -> None:
+    """Insert or update a leaderboard row keyed by run_id to avoid duplicate entries on resume."""
     index_path.parent.mkdir(parents=True, exist_ok=True)
-    write_header = not index_path.is_file() or index_path.stat().st_size == 0
-    with index_path.open("a", encoding="utf-8", newline="") as f:
+    rows: list[dict[str, object]] = []
+    if index_path.is_file() and index_path.stat().st_size > 0:
+        with index_path.open("r", encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+
+    replaced = False
+    for idx, existing in enumerate(rows):
+        if existing.get("run_id") == row["run_id"]:
+            rows[idx] = row
+            replaced = True
+            break
+    if not replaced:
+        rows.append(row)
+
+    tmp_path = index_path.with_suffix(index_path.suffix + ".tmp")
+    with tmp_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=INDEX_COLUMNS)
-        if write_header:
-            writer.writeheader()
-        writer.writerow(row)
+        writer.writeheader()
+        writer.writerows(rows)
+    os.replace(tmp_path, index_path)
 
 
 def get_lr(step: int, cfg: TrainConfig) -> float:
@@ -104,12 +127,12 @@ def estimate_val_loss(
 
 
 def configure_optimizer(model: GPT, cfg: TrainConfig) -> torch.optim.AdamW:
-    """Create AdamW with weight decay only on 2D+ non-positional weights."""
+    """Create AdamW with weight decay only on 2D+ weights."""
     decay_params, nodecay_params = [], []
-    for name, param in model.named_parameters():
+    for _, param in model.named_parameters():
         if not param.requires_grad:
             continue
-        if param.ndim >= 2 and name != "wpe.weight":
+        if param.ndim >= 2:
             decay_params.append(param)
         else:
             nodecay_params.append(param)
@@ -170,8 +193,22 @@ def main(
             f"({manifest_vocab_size}). Re-run `python data.py --vocab-size {model_cfg.vocab_size}`."
         )
 
+    resume_ckpt = None
+    if train_cfg.resume_from is not None:
+        resume_path = Path(train_cfg.resume_from)
+        if not resume_path.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        resume_ckpt = torch.load(resume_path, map_location="cpu", weights_only=True)
+        saved_model_cfg = GPTConfig(**resume_ckpt["model_cfg"])
+        if saved_model_cfg != model_cfg:
+            raise ValueError(
+                f"Resume model_cfg mismatch:\n  saved: {saved_model_cfg}\n  given: {model_cfg}"
+            )
+        run_id = str(resume_ckpt["run_id"])
+    else:
+        run_id = train_cfg.run_id or make_run_id(train_cfg.variant)
+
     runs_dir = Path(train_cfg.runs_dir)
-    run_id = train_cfg.run_id or make_run_id(train_cfg.variant)
     run_dir = runs_dir / run_id
     ckpt_dir = run_dir / "checkpoints"
     samples_dir = run_dir / "samples"
@@ -180,6 +217,7 @@ def main(
     samples_dir.mkdir(parents=True, exist_ok=True)
 
     ckpt_path = ckpt_dir / "best.pt"
+    last_ckpt_path = ckpt_dir / "last.pt"
     metrics_path = run_dir / "metrics.jsonl"
 
     train_data = open_shard("train", train_cfg.data_dir)
@@ -192,27 +230,49 @@ def main(
     counts = model.param_counts()
     total_params = counts["total"]
 
-    run_config = {
-        "run_id": run_id,
-        "variant": train_cfg.variant,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "model_cfg": asdict(model_cfg),
-        "train_cfg": asdict(train_cfg),
-        "params_total": total_params,
-        "params_non_embedding": counts["non_embedding"],
-        "dataset_manifest": manifest,
-        "hardware": collect_hardware_info(model_cfg, train_cfg),
-    }
-    (run_dir / "config.json").write_text(json.dumps(run_config, indent=2) + "\n", encoding="utf-8")
-
-    tokens_per_step = train_cfg.batch_size * model_cfg.sequence_length
+    start_step = 0
     best_val_loss = float("inf")
     final_train_loss = float("nan")
     elapsed_s = 0.0
+
+    if resume_ckpt is not None:
+        model.load_state_dict(resume_ckpt["model"])
+        optimizer.load_state_dict(resume_ckpt["optimizer"])
+        start_step = int(resume_ckpt["step"]) + 1
+        best_val_loss = float(resume_ckpt["best_val_loss"])
+        final_train_loss = float(resume_ckpt["final_train_loss"])
+        elapsed_s = float(resume_ckpt["elapsed_s"])
+        if "cpu_rng_state" in resume_ckpt:
+            torch.set_rng_state(resume_ckpt["cpu_rng_state"])
+        if device.type == "mps" and resume_ckpt.get("mps_rng_state") is not None:
+            torch.mps.set_rng_state(resume_ckpt["mps_rng_state"])
+        print(
+            f"Resumed run '{run_id}' from {train_cfg.resume_from} "
+            f"(next step={start_step}/{train_cfg.max_steps}, "
+            f"best_val_loss={best_val_loss:.4f}, elapsed_s={elapsed_s:.1f}s)",
+            flush=True,
+        )
+    else:
+        run_config = {
+            "run_id": run_id,
+            "variant": train_cfg.variant,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "model_cfg": asdict(model_cfg),
+            "train_cfg": asdict(train_cfg),
+            "params_total": total_params,
+            "params_non_embedding": counts["non_embedding"],
+            "dataset_manifest": manifest,
+            "hardware": collect_hardware_info(model_cfg, train_cfg),
+        }
+        (run_dir / "config.json").write_text(
+            json.dumps(run_config, indent=2) + "\n", encoding="utf-8"
+        )
+
+    tokens_per_step = train_cfg.batch_size * model_cfg.sequence_length
     interval_steps = 0
     t0 = time.time()
 
-    for step in range(train_cfg.max_steps):
+    for step in range(start_step, train_cfg.max_steps):
         lr = get_lr(step, train_cfg)
         for group in optimizer.param_groups:
             group["lr"] = lr
@@ -228,8 +288,11 @@ def main(
         is_last_step = step == train_cfg.max_steps - 1
         is_log = step % train_cfg.log_interval == 0 or is_last_step
         is_eval = (step > 0 and step % train_cfg.eval_interval == 0) or is_last_step
+        is_save = (
+            train_cfg.save_interval > 0 and step > 0 and step % train_cfg.save_interval == 0
+        ) or is_last_step
 
-        if not (is_log or is_eval):
+        if not (is_log or is_eval or is_save):
             continue
 
         if device.type == "mps":
@@ -245,8 +308,9 @@ def main(
         final_train_loss = train_loss
         if is_log:
             print(
-                f"step {step:4d} | loss {train_loss:.4f} | lr {lr:.2e} | "
-                f"{step_time_s * 1000:.1f} ms/step | {tokens_per_sec:,.0f} tok/s"
+                f"step {step:5d} | loss {train_loss:.4f} | lr {lr:.2e} | "
+                f"{step_time_s * 1000:.1f} ms/step | {tokens_per_sec:,.0f} tok/s",
+                flush=True,
             )
 
         val_loss = None
@@ -259,10 +323,10 @@ def main(
                 device,
                 train_cfg.eval_iters,
             )
-            print(f"--- val loss @ step {step}: {val_loss:.4f} ---")
+            print(f"--- val loss @ step {step}: {val_loss:.4f} ---", flush=True)
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                torch.save(
+                save_checkpoint_atomic(
                     {
                         "model": model.state_dict(),
                         "model_cfg": asdict(model_cfg),
@@ -278,27 +342,50 @@ def main(
                     ckpt_path,
                 )
 
-        append_jsonl(
-            metrics_path,
-            {
-                "step": step,
-                "train_loss": train_loss,
-                "val_loss": val_loss,
-                "lr": lr,
-                "step_time_s": step_time_s,
-                "elapsed_s": elapsed_s,
-                "tokens_seen": tokens_seen,
-                "tokens_per_sec": tokens_per_sec,
-            },
-        )
+        if is_save:
+            save_checkpoint_atomic(
+                {
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "model_cfg": asdict(model_cfg),
+                    "train_cfg": asdict(train_cfg),
+                    "run_id": run_id,
+                    "variant": train_cfg.variant,
+                    "dataset": dataset_name,
+                    "vocab_size": model_cfg.vocab_size,
+                    "step": step,
+                    "best_val_loss": best_val_loss,
+                    "final_train_loss": final_train_loss,
+                    "elapsed_s": elapsed_s,
+                    "tokens_seen": tokens_seen,
+                    "cpu_rng_state": torch.get_rng_state(),
+                    "mps_rng_state": torch.mps.get_rng_state() if device.type == "mps" else None,
+                },
+                last_ckpt_path,
+            )
+
+        if is_log or is_eval:
+            append_jsonl(
+                metrics_path,
+                {
+                    "step": step,
+                    "train_loss": train_loss,
+                    "val_loss": val_loss,
+                    "lr": lr,
+                    "step_time_s": step_time_s,
+                    "elapsed_s": elapsed_s,
+                    "tokens_seen": tokens_seen,
+                    "tokens_per_sec": tokens_per_sec,
+                },
+            )
         # Restart training timer after logging/eval/checkpoint I/O completes.
         t0 = time.time()
 
-    total_tokens_seen = train_cfg.max_steps * tokens_per_step
+    total_tokens_seen = max(start_step, train_cfg.max_steps) * tokens_per_step
     overall_tok_s = total_tokens_seen / max(elapsed_s, 1e-9)
-    ms_per_step = 1000.0 * elapsed_s / max(1, train_cfg.max_steps)
+    ms_per_step = 1000.0 * elapsed_s / max(1, max(start_step, train_cfg.max_steps))
 
-    append_index_row(
+    upsert_index_row(
         runs_dir / "index.csv",
         {
             "run_id": run_id,

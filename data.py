@@ -274,31 +274,65 @@ def prepare_data(
     val_stories: int = 10_000,
     data_dir: str | Path = DEFAULT_DATA_DIR,
     tokenizer_path: str | Path = DEFAULT_TOKENIZER_PATH,
+    reuse_tokenizer: bool = False,
+    skip_val: bool = False,
 ) -> dict[str, object]:
-    """Train the Byte-Level BPE tokenizer on train split and stream-encode uint16 shards."""
+    """Train or reuse the Byte-Level BPE tokenizer and stream-encode uint16 shards."""
     from config import GPTConfig
 
     data_dir = Path(data_dir)
     tokenizer_path = Path(tokenizer_path)
     vocab_size = GPTConfig().vocab_size if vocab_size is None else vocab_size
 
-    print(
-        f"Streaming {tokenizer_stories:,} '{TRAIN_SPLIT}' stories from {DATASET_NAME} "
-        f"to train Byte-Level BPE tokenizer (vocab_size={vocab_size})...",
-        flush=True,
-    )
+    prev_manifest = load_manifest(data_dir) if (reuse_tokenizer or skip_val) else None
 
-    def tok_iter() -> Iterator[str]:
-        for idx, text in enumerate(iter_stories(TRAIN_SPLIT)):
-            yield text
-            if idx + 1 >= tokenizer_stories:
-                break
+    if reuse_tokenizer:
+        assert prev_manifest is not None
+        tok = load_tokenizer(tokenizer_path)
+        if tok.vocab_size != vocab_size:
+            raise ValueError(
+                f"Existing tokenizer vocab_size ({tok.vocab_size}) != requested ({vocab_size})."
+            )
+        current_sha = _sha256_file(tokenizer_path)
+        prev_sha = str(prev_manifest["tokenizer"]["sha256"])
+        if current_sha != prev_sha:
+            raise ValueError(
+                f"Tokenizer SHA-256 mismatch: {current_sha} != manifest {prev_sha}."
+            )
+        tokenizer_meta = dict(prev_manifest["tokenizer"])
+        print(
+            f"Reusing frozen tokenizer {tokenizer_path} "
+            f"(vocab_size={tok.vocab_size}, sha256={current_sha[:12]}...)...",
+            flush=True,
+        )
+    else:
+        print(
+            f"Streaming {tokenizer_stories:,} '{TRAIN_SPLIT}' stories from {DATASET_NAME} "
+            f"to train Byte-Level BPE tokenizer (vocab_size={vocab_size})...",
+            flush=True,
+        )
 
-    tok = train_tokenizer(
-        tok_iter(),
-        save_path=tokenizer_path,
-        vocab_size=vocab_size,
-    )
+        def tok_iter() -> Iterator[str]:
+            for idx, text in enumerate(iter_stories(TRAIN_SPLIT)):
+                yield text
+                if idx + 1 >= tokenizer_stories:
+                    break
+
+        tok = train_tokenizer(
+            tok_iter(),
+            save_path=tokenizer_path,
+            vocab_size=vocab_size,
+        )
+        tokenizer_meta = {
+            "type": "byte_level_bpe",
+            "path": str(tokenizer_path),
+            "sha256": _sha256_file(tokenizer_path),
+            "vocab_size": tok.vocab_size,
+            "special_token": SPECIAL_TOKEN,
+            "eot_token_id": tok.eot_token_id,
+            "trained_on_split": TRAIN_SPLIT,
+            "trained_num_stories": tokenizer_stories,
+        }
 
     sample_text = f'One sunny morning, Maya found a key.{SPECIAL_TOKEN}\n"Look!" she said.'
     assert tok.decode(tok.encode(sample_text)) == sample_text, "Tokenizer round-trip failed."
@@ -311,6 +345,7 @@ def prepare_data(
     assert not vocab_leaks, f"Unexpected special-token subword leakage: {vocab_leaks}"
 
     train_bin = data_dir / "train.bin"
+    train_tmp = data_dir / "train.bin.tmp"
     val_bin = data_dir / "val.bin"
 
     print(
@@ -321,23 +356,46 @@ def prepare_data(
     train_stats = write_shard_stream(
         iter_stories(TRAIN_SPLIT),
         tokenizer=tok,
-        out_path=train_bin,
+        out_path=train_tmp,
         max_tokens=target_train_tokens,
         max_stories=train_stories,
         progress_label="train",
     )
+    os.replace(train_tmp, train_bin)
 
-    print(
-        f"Stream-encoding '{VAL_SPLIT}' split into {val_bin} (val_stories={val_stories:,})...",
-        flush=True,
-    )
-    val_stats = write_shard_stream(
-        iter_stories(VAL_SPLIT),
-        tokenizer=tok,
-        out_path=val_bin,
-        max_stories=val_stories,
-        progress_label="val",
-    )
+    if skip_val:
+        assert prev_manifest is not None
+        if not val_bin.is_file():
+            raise FileNotFoundError(f"--skip-val requires existing {val_bin}")
+        prev_shards = prev_manifest["shards"]
+        val_stats = {
+            "stories": prev_shards["val_stories"],
+            "tokens": prev_shards["val_tokens"],
+            "bytes": prev_shards["val_bytes"],
+            "max_token_id": prev_shards["max_token_id"],
+            "token_length_stats": prev_shards["val_token_length_stats"],
+        }
+        requested_val_stories = prev_manifest["dataset"]["requested_val_stories"]
+        print(
+            f"Keeping existing val shard {val_bin} untouched "
+            f"({val_stats['tokens']:,} tokens, {val_stats['stories']:,} stories).",
+            flush=True,
+        )
+    else:
+        val_tmp = data_dir / "val.bin.tmp"
+        print(
+            f"Stream-encoding '{VAL_SPLIT}' split into {val_bin} (val_stories={val_stories:,})...",
+            flush=True,
+        )
+        val_stats = write_shard_stream(
+            iter_stories(VAL_SPLIT),
+            tokenizer=tok,
+            out_path=val_tmp,
+            max_stories=val_stories,
+            progress_label="val",
+        )
+        os.replace(val_tmp, val_bin)
+        requested_val_stories = val_stories
 
     max_token_id = max(int(train_stats["max_token_id"]), int(val_stats["max_token_id"]))
     assert max_token_id <= tok.vocab_size - 1, (
@@ -353,18 +411,9 @@ def prepare_data(
             "text_field": TEXT_FIELD,
             "target_train_tokens": target_train_tokens,
             "requested_train_stories": train_stories,
-            "requested_val_stories": val_stories,
+            "requested_val_stories": requested_val_stories,
         },
-        "tokenizer": {
-            "type": "byte_level_bpe",
-            "path": str(tokenizer_path),
-            "sha256": _sha256_file(tokenizer_path),
-            "vocab_size": tok.vocab_size,
-            "special_token": SPECIAL_TOKEN,
-            "eot_token_id": tok.eot_token_id,
-            "trained_on_split": TRAIN_SPLIT,
-            "trained_num_stories": tokenizer_stories,
-        },
+        "tokenizer": tokenizer_meta,
         "shards": {
             "dtype": "uint16",
             "train_path": str(train_bin),
@@ -382,8 +431,10 @@ def prepare_data(
     }
 
     manifest_path = data_dir / MANIFEST_FILENAME
+    manifest_tmp = data_dir / f"{MANIFEST_FILENAME}.tmp"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    os.replace(manifest_tmp, manifest_path)
 
     print(
         f"Done -> train: {train_stats['tokens']:,} tokens ({train_stats['stories']:,} stories, "
@@ -404,7 +455,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(
         description=(
-            "Train a Byte-Level BPE tokenizer on SimpleStories/SimpleStories train split "
+            "Train (or reuse) a Byte-Level BPE tokenizer on SimpleStories/SimpleStories "
             "and stream-encode uint16 train.bin / val.bin shards."
         )
     )
@@ -415,6 +466,8 @@ if __name__ == "__main__":
     parser.add_argument("--val-stories", type=int, default=10_000)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--tokenizer-path", type=Path, default=DEFAULT_TOKENIZER_PATH)
+    parser.add_argument("--reuse-tokenizer", action="store_true")
+    parser.add_argument("--skip-val", action="store_true")
     args = parser.parse_args()
 
     prepare_data(
@@ -425,6 +478,8 @@ if __name__ == "__main__":
         val_stories=args.val_stories,
         data_dir=args.data_dir,
         tokenizer_path=args.tokenizer_path,
+        reuse_tokenizer=args.reuse_tokenizer,
+        skip_val=args.skip_val,
     )
     # Flush stdout cleanly and exit immediately to avoid HF streaming thread hang on teardown.
     sys.stdout.flush()

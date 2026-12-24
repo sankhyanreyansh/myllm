@@ -121,7 +121,7 @@ def main(
 
 if __name__ == "__main__":
     main(
-        prompt="Once upon a time,",
+        prompt="The god of stories",
         max_new_tokens=150,
         temperature=0.8,
         top_k=40,

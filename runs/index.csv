@@ -1,2 +1,7 @@
 run_id,variant,params,dataset,vocab_size,best_val_loss,final_train_loss,total_pretrain_seconds,tokens_seen,tokens_per_sec,ms_per_step,device,precision,checkpoint_path
 20261219-162154_gpt2_baseline,gpt2_baseline,10183680,SimpleStories/SimpleStories,8192,2.420498,2.433407,1531.146,32768000,21400.96,382.786,mps,float32,runs/20261219-162154_gpt2_baseline/checkpoints/best.pt
+20261220-102728_rmsnorm,rmsnorm,10179520,SimpleStories/SimpleStories,8192,2.425912,2.440926,1854.516,32768000,17669.30,463.629,mps,float32,runs/20261220-102728_rmsnorm/checkpoints/best.pt
+20261220-153048_rope,rope,10015680,SimpleStories/SimpleStories,8192,2.298098,2.379826,1735.431,32768000,18881.76,433.858,mps,float32,runs/20261220-153048_rope/checkpoints/best.pt
+20261221-123838_swiglu,swiglu,10067520,SimpleStories/SimpleStories,8192,2.273537,2.254295,2207.272,32768000,14845.47,551.818,mps,float32,runs/20261221-123838_swiglu/checkpoints/best.pt
+20261224-061204_qknorm,qknorm,10068288,SimpleStories/SimpleStories,8192,2.254199,2.236372,2077.741,32768000,15770.97,519.435,mps,float32,runs/20261224-061204_qknorm/checkpoints/best.pt
+20261224-074611_gqa,gqa,10003392,SimpleStories/SimpleStories,8192,2.274522,2.258589,2603.307,32768000,12587.07,650.827,mps,float32,runs/20261224-074611_gqa/checkpoints/best.pt
